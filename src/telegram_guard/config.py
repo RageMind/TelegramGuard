@@ -100,12 +100,8 @@ class BotConfig:
         token = _required("TELEGRAM_BOT_TOKEN")
         if ":" not in token or len(token) < 20:
             raise ConfigError("TELEGRAM_BOT_TOKEN does not look valid")
-        state_db = os.environ.get(
-            "STATE_DB", "/var/lib/telegram-guard/state.sqlite3"
-        ).strip()
-        helper_socket = os.environ.get(
-            "HELPER_SOCKET", "/run/telegram-guard/helper.sock"
-        ).strip()
+        state_db = os.environ.get("STATE_DB", "/var/lib/telegram-guard/state.sqlite3").strip()
+        helper_socket = os.environ.get("HELPER_SOCKET", "/run/telegram-guard/helper.sock").strip()
         ssh_approval_socket = os.environ.get(
             "SSH_APPROVAL_SOCKET",
             "/run/telegram-guard-bot/approval.sock",
@@ -120,30 +116,22 @@ class BotConfig:
             )
         admin_ids = _csv_ints("TELEGRAM_ADMIN_IDS")
         owner_raw = os.environ.get("TELEGRAM_OWNER_ID", "").strip()
-        if owner_raw and (not owner_raw.isascii() or not owner_raw.isdecimal() or int(owner_raw) not in admin_ids):
+        if owner_raw and (
+            not owner_raw.isascii() or not owner_raw.isdecimal() or int(owner_raw) not in admin_ids
+        ):
             raise ConfigError("TELEGRAM_OWNER_ID must be one configured Telegram admin")
         return cls(
             token=token,
             admin_ids=admin_ids,
             poll_timeout=_int("TELEGRAM_POLL_TIMEOUT", 25, 5, 50),
             rate_limit_per_minute=_int("RATE_LIMIT_PER_MINUTE", 20, 5, 120),
-            alert_interval_seconds=_int(
-                "ALERT_INTERVAL_SECONDS", 60, 30, 3600
-            ),
-            ssh_failed_alert_threshold=_int(
-                "SSH_FAILED_ALERT_THRESHOLD", 10, 1, 1000
-            ),
-            ram_alert_threshold=_int(
-                "RAM_ALERT_THRESHOLD", 90, 50, 99
-            ),
-            disk_alert_threshold=_int(
-                "DISK_ALERT_THRESHOLD", 90, 50, 99
-            ),
+            alert_interval_seconds=_int("ALERT_INTERVAL_SECONDS", 60, 30, 3600),
+            ssh_failed_alert_threshold=_int("SSH_FAILED_ALERT_THRESHOLD", 10, 1, 1000),
+            ram_alert_threshold=_int("RAM_ALERT_THRESHOLD", 90, 50, 99),
+            disk_alert_threshold=_int("DISK_ALERT_THRESHOLD", 90, 50, 99),
             ssh_approval_enabled=_bool("SSH_APPROVAL_ENABLED", False),
             ssh_approval_socket=ssh_approval_socket,
-            ssh_approval_timeout=_int(
-                "SSH_APPROVAL_TIMEOUT", 75, 15, 180
-            ),
+            ssh_approval_timeout=_int("SSH_APPROVAL_TIMEOUT", 75, 15, 180),
             state_db=state_db,
             helper_socket=helper_socket,
             strict_login_approval=_bool("STRICT_LOGIN_APPROVAL", False),
@@ -169,9 +157,7 @@ class HelperConfig:
 
     @classmethod
     def from_env(cls) -> HelperConfig:
-        socket_path = os.environ.get(
-            "HELPER_SOCKET", "/run/telegram-guard/helper.sock"
-        ).strip()
+        socket_path = os.environ.get("HELPER_SOCKET", "/run/telegram-guard/helper.sock").strip()
         if not socket_path.startswith("/"):
             raise ConfigError("HELPER_SOCKET must be an absolute path")
 
@@ -185,17 +171,13 @@ class HelperConfig:
         if firewall_mode not in {"observe", "nft"}:
             raise ConfigError("FIREWALL_MODE must be observe or nft")
 
-        allowed_user = os.environ.get(
-            "HELPER_ALLOWED_USER", "telegram-guard"
-        ).strip()
+        allowed_user = os.environ.get("HELPER_ALLOWED_USER", "telegram-guard").strip()
         if not re.fullmatch(r"^[a-z_][a-z0-9_-]{0,31}$", allowed_user):
             raise ConfigError("HELPER_ALLOWED_USER is invalid")
 
         return cls(
             socket_path=socket_path,
-            socket_group=os.environ.get(
-                "HELPER_SOCKET_GROUP", "telegram-guard"
-            ).strip(),
+            socket_group=os.environ.get("HELPER_SOCKET_GROUP", "telegram-guard").strip(),
             allowed_user=allowed_user,
             firewall_mode=firewall_mode,
             firewall_state=firewall_state,
@@ -204,9 +186,7 @@ class HelperConfig:
             nft_table=_identifier("NFT_TABLE", "telegram_guard"),
             nft_ipv4_set=_identifier("NFT_IPV4_SET", "trusted_ipv4"),
             nft_ipv6_set=_identifier("NFT_IPV6_SET", "trusted_ipv6"),
-            managed_services=_csv_identifiers(
-                "MANAGED_SERVICES", "ssh.service"
-            ),
+            managed_services=_csv_identifiers("MANAGED_SERVICES", "ssh.service"),
             ssh_journal_unit=_identifier("SSH_JOURNAL_UNIT", "ssh.service"),
             rdp_whitelist_enabled=_bool("RDP_WHITELIST_ENABLED", False),
         )

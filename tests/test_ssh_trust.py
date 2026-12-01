@@ -105,6 +105,7 @@ def test_rdp_trust_requires_real_ip_and_is_separate(tmp_path):
 
 def test_custom_duration_and_no_legacy_grant_reactivation(tmp_path):
     import sqlite3
+
     from telegram_guard.security import parse_ttl
     item = store(tmp_path)
     with sqlite3.connect(item.path) as conn:

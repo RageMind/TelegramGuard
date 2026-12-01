@@ -27,7 +27,7 @@ from telegram_guard.security_inventory import read_snapshot
 from telegram_guard.security_panel import SNAPSHOT, TABS, notify_new, report
 from telegram_guard.ssh_approval import SshApprovalBroker, SshApprovalRequest
 from telegram_guard.ssh_ip_allowlist import SshIpAllowlist
-from telegram_guard.ssh_trust import SSH_TRUST_CHOICES, SshTrustStore
+from telegram_guard.ssh_trust import SshTrustStore
 from telegram_guard.state import StateStore
 from telegram_guard.telegram_api import TelegramAPI, TelegramAPIError
 from telegram_guard.telegram_ui import (
@@ -111,22 +111,15 @@ def _code(value: object, limit: int = 2800) -> str:
 
 def _home_keyboard() -> dict[str, Any]:
     return keyboard(
+        [button("🏠 Главная", "ui:home", style="primary"), button("🖥 Сервер", "ui:status")],
+        [button("📦 Проекты", "sec:projects:0"), button("🔐 Доступ", "ui:access", style="success")],
         [
-            button("Система", "ui:status", style="primary"),
-            button("Доступ", "ui:access", style="success"),
+            button("🛡 Безопасность", "sec:summary:0", style="primary"),
+            button("📦 Контейнеры", "sec:containers:0"),
         ],
-        [
-            button("Безопасность", "ui:security", style="primary"),
-            button("Сервисы", "ui:services"),
-        ],
-        [
-            button("Диагностика", "ui:diagnostics", style="primary"),
-            button("Журнал", "ui:audit"),
-        ],
-        [
-            button("Настройки", "ui:settings"),
-            button("Обновить", "ui:home"),
-        ],
+        [button("🌐 Домены", "sec:domains:0"), button("✉️ Почта", "sec:mail:0")],
+        [button("⬆️ Обновления", "sec:updates:0"), button("💾 Копии", "sec:backups:0")],
+        [button("📜 Журналы", "ui:audit"), button("⚙️ Настройки", "ui:settings")],
     )
 
 
@@ -358,7 +351,9 @@ class BotApp:
         self.state = StateStore(config.state_db)
         self.ssh_trust = SshTrustStore(config.state_db)
         self.ssh_ip_allowlist = SshIpAllowlist(config.state_db)
-        self.owner_id = config.owner_id or (config.admin_ids[0] if len(config.admin_ids) == 1 else None)
+        self.owner_id = config.owner_id or (
+            config.admin_ids[0] if len(config.admin_ids) == 1 else None
+        )
         self.rate = RateLimiter(config.rate_limit_per_minute)
         self.input_modes: dict[int, str] = {}
         self.wizard: dict[int, dict[str, Any]] = {}
@@ -373,7 +368,9 @@ class BotApp:
 
     def _trusted_approval(self, request: SshApprovalRequest) -> bool:
         if request.service == "sshd":
-            return self.owner_id is not None and self.ssh_ip_allowlist.contains(request.remote_ip, request.user, self.owner_id)
+            return self.owner_id is not None and self.ssh_ip_allowlist.contains(
+                request.remote_ip, request.user, self.owner_id
+            )
         return self.ssh_trust.remaining(request.user, request.remote_ip, request.service) > 0
 
     def _require_owner(self, chat_id: int, actor: int) -> None:
@@ -406,9 +403,7 @@ class BotApp:
         status["trusted_entries"] = len(self.ssh_trust.listing())
         return status
 
-    async def _show_home(
-        self, chat_id: int, message_id: int | None = None
-    ) -> None:
+    async def _show_home(self, chat_id: int, message_id: int | None = None) -> None:
         try:
             result = await self.helper.call("host.status")
             firewall = await self.helper.call("firewall.health")
@@ -431,16 +426,9 @@ class BotApp:
             load_1 = float(result.get("load_1", 0.0))
             cpu_count = max(1, int(result.get("cpu_count", 0) or 1))
 
-            firewall_active = (
-                firewall.get("mode") == "nft"
-                and bool(firewall.get("active"))
-            )
+            firewall_active = firewall.get("mode") == "nft" and bool(firewall.get("active"))
             units = services if isinstance(services, list) else []
-            ssh_failed = (
-                int(ssh.get("failed", 0))
-                if isinstance(ssh, dict)
-                else 0
-            )
+            ssh_failed = int(ssh.get("failed", 0)) if isinstance(ssh, dict) else 0
             approval_active = bool(approval.get("enabled"))
 
             attention = 0
@@ -472,11 +460,7 @@ class BotApp:
             else:
                 access_label = "OFF"
 
-            status = (
-                "🟢 NORMAL"
-                if attention == 0
-                else f"🟡 ATTENTION · {attention}"
-            )
+            status = "🟢 NORMAL" if attention == 0 else f"🟡 ATTENTION · {attention}"
             view = dashboard_screen(
                 "Control Center",
                 status,
@@ -501,10 +485,7 @@ class BotApp:
                     ("Bot", "online"),
                     ("Helper", "unavailable"),
                 ],
-                note=(
-                    "Telegram-интерфейс доступен, но системные действия "
-                    "временно заблокированы."
-                ),
+                note=("Telegram-интерфейс доступен, но системные действия временно заблокированы."),
                 columns=2,
                 details_title="Что произошло",
             )
@@ -611,9 +592,7 @@ class BotApp:
             for item in listeners[:16]:
                 if not isinstance(item, dict):
                     continue
-                detail_lines.append(
-                    f"{item.get('proto', '?')}  {item.get('local', '?')}"
-                )
+                detail_lines.append(f"{item.get('proto', '?')}  {item.get('local', '?')}")
 
         view = dashboard_screen(
             "Сеть",
@@ -655,12 +634,10 @@ class BotApp:
         raw = await self.helper.call("system.events", {"minutes": minutes})
         text_value = str(raw).strip()
         no_events = text_value.startswith("No warning-or-higher")
-        event_count = 0 if no_events else len(
-            [line for line in text_value.splitlines() if line.strip()]
+        event_count = (
+            0 if no_events else len([line for line in text_value.splitlines() if line.strip()])
         )
-        window = "24ч" if minutes == 1440 else (
-            "1ч" if minutes == 60 else f"{minutes}м"
-        )
+        window = "24ч" if minutes == 1440 else ("1ч" if minutes == 60 else f"{minutes}м")
         view = dashboard_screen(
             "Системные события",
             "🟢 CLEAN" if event_count == 0 else f"🟡 {event_count} EVENT(S)",
@@ -767,10 +744,7 @@ class BotApp:
             if fields.get("ActiveState") != "active":
                 unhealthy_services += 1
 
-        firewall_ok = (
-            firewall.get("mode") == "nft"
-            and bool(firewall.get("active"))
-        )
+        firewall_ok = firewall.get("mode") == "nft" and bool(firewall.get("active"))
         approval_active = bool(approval.get("enabled"))
         access_ok = approval_active or firewall_ok
         failed_units = int(health.get("failed_unit_count", 0))
@@ -793,9 +767,7 @@ class BotApp:
         failed_list = failed_raw if isinstance(failed_raw, list) else []
         detail_lines: list[str] = []
         if failed_list:
-            detail_lines.append(
-                "Failed units: " + ", ".join(str(x) for x in failed_list)
-            )
+            detail_lines.append("Failed units: " + ", ".join(str(x) for x in failed_list))
         else:
             detail_lines.append("Failed units: нет")
 
@@ -806,8 +778,7 @@ class BotApp:
         else:
             missing = _approval_missing(approval)
             detail_lines.append(
-                "SSH 2FA не готов: "
-                + (", ".join(missing) if missing else "неизвестная причина")
+                "SSH 2FA не готов: " + (", ".join(missing) if missing else "неизвестная причина")
             )
         details = "\n".join(detail_lines)
 
@@ -826,8 +797,7 @@ class BotApp:
             ],
             columns=2,
             note=(
-                "Все проверки read-only; изменяющие действия остаются "
-                "отдельными и подтверждаемыми."
+                "Все проверки read-only; изменяющие действия остаются отдельными и подтверждаемыми."
             ),
             details_title="Что требует внимания",
             details_text=details,
@@ -862,10 +832,7 @@ class BotApp:
         pam_exec = bool(approval.get("pam_exec"))
         pending = int(approval.get("pending", 0))
 
-        firewall_active = (
-            snapshot.get("mode") == "nft"
-            and bool(snapshot.get("active"))
-        )
+        firewall_active = snapshot.get("mode") == "nft" and bool(snapshot.get("active"))
         raw_entries = snapshot.get("entries", [])
         entries = raw_entries if isinstance(raw_entries, list) else []
 
@@ -884,26 +851,17 @@ class BotApp:
             )
         elif ready:
             status = "🟡 TELEGRAM 2FA · OFF"
-            note = (
-                "Защита готова к включению. Текущая SSH-сессия при "
-                "включении не закрывается."
-            )
+            note = "Защита готова к включению. Текущая SSH-сессия при включении не закрывается."
         else:
             missing = _approval_missing(approval)
             status = "🔴 2FA NOT READY"
-            note = (
-                "Не готово: "
-                + (", ".join(missing) if missing else "неизвестная причина")
-                + "."
-            )
+            note = "Не готово: " + (", ".join(missing) if missing else "неизвестная причина") + "."
 
         rows: list[tuple[str, object]] = [
             ("Telegram 2FA", "ON" if enabled else "OFF"),
             (
                 "Broker",
-                "ready"
-                if broker_ready and broker_active
-                else "not ready",
+                "ready" if broker_ready and broker_active else "not ready",
             ),
             ("PAM", "UsePAM yes" if use_pam else "not ready"),
             ("pam_exec", "ready" if pam_exec else "missing"),
@@ -911,9 +869,7 @@ class BotApp:
             ("Timed access", len(self.ssh_trust.listing())),
             (
                 "IP whitelist",
-                f"ON · {len(entries)} IP"
-                if firewall_active
-                else "OFF",
+                f"ON · {len(entries)} IP" if firewall_active else "OFF",
             ),
         ]
         details = (
@@ -925,7 +881,8 @@ class BotApp:
             rows.append(("RDP 2FA", "PAM ON" if approval.get("rdp_enabled") else "OFF"))
             details = (
                 "Сетевой список отвечает за доступ к портам SSH и RDP. "
-                "Белый список SSH отключает только подтверждение в Telegram после аутентификации SSH. "
+                "Белый список SSH отключает только подтверждение в Telegram "
+                "после аутентификации SSH. "
                 "Другие адреса проходят обычное подтверждение."
             )
             note = "Строгий режим. Изменение политики только локально."
@@ -988,7 +945,9 @@ class BotApp:
                 ]
             )
         if admin_id == self.owner_id:
-            keyboard_rows.append([button("SSH без подтверждения", "ui:ssh_ip_trust", style="primary")])
+            keyboard_rows.append(
+                [button("SSH без подтверждения", "ui:ssh_ip_trust", style="primary")]
+            )
             keyboard_rows.append([button("Временные разрешения SSH/RDP", "ui:trustlist")])
         keyboard_rows.append(
             [
@@ -1038,14 +997,10 @@ class BotApp:
                 ip_value = str(item.get("ip", ""))
                 protected = bool(item.get("protected"))
                 remaining = item.get("remaining_seconds")
-                remaining_value = (
-                    int(remaining) if isinstance(remaining, int) else None
-                )
+                remaining_value = int(remaining) if isinstance(remaining, int) else None
                 state = "защищён" if protected else _remaining(remaining_value)
                 icon = "🔒" if protected else "⏱"
-                body_lines.append(
-                    f"{icon} <code>{_safe(ip_value)}</code> · {_safe(state)}"
-                )
+                body_lines.append(f"{icon} <code>{_safe(ip_value)}</code> · {_safe(state)}")
                 rows.append(
                     [
                         button(
@@ -1054,9 +1009,7 @@ class BotApp:
                         )
                     ]
                 )
-            rows.append(
-                [button("Выдать доступ", "ui:allow", style="success")]
-            )
+            rows.append([button("Выдать доступ", "ui:allow", style="success")])
             body = "\n".join(body_lines)
         else:
             body = (
@@ -1109,9 +1062,7 @@ class BotApp:
         added_raw = item.get("added_at")
         added_text = "неизвестно"
         if isinstance(added_raw, int) and added_raw > 0:
-            added_text = dt.datetime.fromtimestamp(
-                added_raw, tz=dt.UTC
-            ).strftime("%Y-%m-%d %H:%MZ")
+            added_text = dt.datetime.fromtimestamp(added_raw, tz=dt.UTC).strftime("%Y-%m-%d %H:%MZ")
         if protected:
             entry_type = "bootstrap / защищён"
         elif permanent:
@@ -1145,9 +1096,7 @@ class BotApp:
                 ]
             )
         if not protected:
-            rows.append(
-                [button("Отозвать доступ", f"rvk:{address}", style="danger")]
-            )
+            rows.append([button("Отозвать доступ", f"rvk:{address}", style="danger")])
         rows.append(
             [
                 button("Назад", "ui:access"),
@@ -1190,10 +1139,7 @@ class BotApp:
         invalid = int(summary.get("invalid_user", 0))
         accepted = int(summary.get("accepted", 0))
         access_ok = approval_active or firewall_ok
-        security_ok = (
-            access_ok
-            and failed < self.config.ssh_failed_alert_threshold
-        )
+        security_ok = access_ok and failed < self.config.ssh_failed_alert_threshold
 
         if approval_active:
             access_label = "Telegram 2FA"
@@ -1268,10 +1214,7 @@ class BotApp:
         result = await self.helper.call("ssh.recent", {"minutes": minutes})
         self.state.audit(admin_id, "ssh.recent", "ok", {"minutes": minutes})
         raw = str(result).strip()
-        body = (
-            f"🔎 <b>Последние {minutes} минут</b>\n\n"
-            f"{_code(raw or 'Событий нет.', 2800)}"
-        )
+        body = f"🔎 <b>Последние {minutes} минут</b>\n\n{_code(raw or 'Событий нет.', 2800)}"
         await self._show(
             chat_id,
             _screen("SSH события", body),
@@ -1294,17 +1237,14 @@ class BotApp:
             )
         else:
             body = (
-                "🟡 <b>NO MANAGED SERVICES</b>\n\n"
-                "Allowlist сервисов настраивается локально на VPS."
+                "🟡 <b>NO MANAGED SERVICES</b>\n\nAllowlist сервисов настраивается локально на VPS."
             )
 
         rows: list[list[dict[str, str]]] = []
         for unit in units[:12]:
             label = validate_unit(str(unit))
             token = _service_token(label)
-            rows.append(
-                [button(label, f"svc:{token}", style="primary")]
-            )
+            rows.append([button(label, f"svc:{token}", style="primary")])
         rows.append(
             [
                 button("Обновить", "ui:services"),
@@ -1368,10 +1308,7 @@ class BotApp:
         unit = validate_unit(unit)
         result = await self.helper.call("service.logs", {"unit": unit, "lines": 40})
         self.state.audit(admin_id, "service.logs", "ok", {"unit": unit})
-        body = (
-            f"<b><code>{_safe(unit)}</code></b>\n\n"
-            f"{_code(str(result), 3000)}"
-        )
+        body = f"<b><code>{_safe(unit)}</code></b>\n\n{_code(str(result), 3000)}"
         token = _service_token(unit)
         keyboard_markup = keyboard(
             [button("Обновить", f"logs:{token}")],
@@ -1400,10 +1337,7 @@ class BotApp:
             raise HelperError("invalid firewall health")
 
         units = services if isinstance(services, list) else []
-        firewall_active = (
-            firewall.get("mode") == "nft"
-            and bool(firewall.get("active"))
-        )
+        firewall_active = firewall.get("mode") == "nft" and bool(firewall.get("active"))
         access_mode = (
             "Telegram 2FA"
             if bool(approval.get("enabled"))
@@ -1461,16 +1395,11 @@ class BotApp:
                 and bool(firewall.get("active"))
             )
             fw_detail = (
-                f"порт {firewall.get('ssh_port')}"
-                if isinstance(firewall, dict)
-                else "нет данных"
+                f"порт {firewall.get('ssh_port')}" if isinstance(firewall, dict) else "нет данных"
             )
             approval = await self._approval_status()
             if bool(approval.get("enabled")):
-                approval_ok = (
-                    bool(approval.get("ready"))
-                    and bool(approval.get("broker_active"))
-                )
+                approval_ok = bool(approval.get("ready")) and bool(approval.get("broker_active"))
                 checks.append(
                     (
                         "SSH Telegram approval",
@@ -1505,13 +1434,8 @@ class BotApp:
         ok_count = sum(1 for _, ok, _ in checks if ok)
         lines = []
         for name, ok, detail in checks:
-            lines.append(
-                f"{'🟢' if ok else '🔴'} <b>{_safe(name)}</b> · {_safe(detail)}"
-            )
-        body = (
-            f"<b>{ok_count}/{len(checks)} проверок успешно</b>\n\n"
-            + "\n".join(lines)
-        )
+            lines.append(f"{'🟢' if ok else '🔴'} <b>{_safe(name)}</b> · {_safe(detail)}")
+        body = f"<b>{ok_count}/{len(checks)} проверок успешно</b>\n\n" + "\n".join(lines)
         self.state.audit(
             admin_id,
             "selftest",
@@ -1563,9 +1487,9 @@ class BotApp:
                 "attention": "!",
             }
             for row in rows:
-                stamp = dt.datetime.fromtimestamp(
-                    int(row["created_at"]), tz=dt.UTC
-                ).strftime("%d.%m %H:%M")
+                stamp = dt.datetime.fromtimestamp(int(row["created_at"]), tz=dt.UTC).strftime(
+                    "%d.%m %H:%M"
+                )
                 action = str(row["action"])
                 outcome = str(row["outcome"])
                 icon = icons.get(outcome, "·")
@@ -1578,8 +1502,7 @@ class BotApp:
                 )
             body = (
                 f"📝 <b>Действия {page * page_size + 1}–"
-                f"{page * page_size + len(rows)} из {total}</b>\n\n"
-                + "\n".join(lines)
+                f"{page * page_size + len(rows)} из {total}</b>\n\n" + "\n".join(lines)
             )
 
         nav: list[dict[str, str]] = []
@@ -1614,9 +1537,7 @@ class BotApp:
             message_id,
         )
 
-    async def _show_about(
-        self, chat_id: int, message_id: int | None = None
-    ) -> None:
+    async def _show_about(self, chat_id: int, message_id: int | None = None) -> None:
         body = (
             f"<b>TelegramGuard {_safe(__version__)}</b>\n"
             "QyAi VPS Control\n\n"
@@ -1663,11 +1584,7 @@ class BotApp:
                 "<code>203.0.113.42</code>"
             )
             title = "Отозвать доступ"
-        keyboard = {
-            "inline_keyboard": [
-                [{"text": "Отмена", "callback_data": "ui:access"}]
-            ]
-        }
+        keyboard = {"inline_keyboard": [[{"text": "Отмена", "callback_data": "ui:access"}]]}
         await self._show(
             chat_id,
             _screen(title, body, "Следующее сообщение будет обработано как ввод"),
@@ -1694,23 +1611,25 @@ class BotApp:
                 user = str(entry["ssh_user"])
                 ip = str(entry["remote_ip"])
                 expires = dt.datetime.fromtimestamp(
-                    int(entry["expires_at"]), tz=dt.UTC,
+                    int(entry["expires_at"]),
+                    tz=dt.UTC,
                 ).strftime("%d.%m %H:%M UTC")
                 lines.append(
                     f"• <code>{_safe(user)}@{_safe(ip)}</code>\n"
                     f"  осталось {_safe(_remaining(int(entry['remaining_seconds'])))}"
                     f" · до {_safe(expires)}"
                 )
-                rows.append([
-                    button(
-                        f"Отозвать {user}@{ip}"[:55],
-                        f"sshtr:{entry['id']}",
-                        style="danger",
-                    )
-                ])
+                rows.append(
+                    [
+                        button(
+                            f"Отозвать {user}@{ip}"[:55],
+                            f"sshtr:{entry['id']}",
+                            style="danger",
+                        )
+                    ]
+                )
             body = "\n".join(lines)
-            rows.append([button("Обновить", "ui:trustlist"),
-                         button("Назад", "ui:access")])
+            rows.append([button("Обновить", "ui:trustlist"), button("Назад", "ui:access")])
             markup = keyboard(*rows)
         else:
             body = (
@@ -1723,43 +1642,63 @@ class BotApp:
                 [button("Назад", "ui:access", style="primary")],
             )
         await self._show(
-            chat_id, _screen("Временные разрешения SSH/RDP", body), markup, message_id,
+            chat_id,
+            _screen("Временные разрешения SSH/RDP", body),
+            markup,
+            message_id,
         )
 
-    async def _manage_ssh_ips(self, chat_id: int, actor: int, args: list[str], message_id: int | None = None) -> None:
+    async def _manage_ssh_ips(
+        self, chat_id: int, actor: int, args: list[str], message_id: int | None = None
+    ) -> None:
         self._require_owner(chat_id, actor)
         action, *values = args or ["list"]
         navigation = [button("Список", "ui:ssh_ip_trust")]
         if action == "list" and len(values) <= 1:
-            if values and (not values[0].isascii() or not values[0].isdigit() or len(values[0]) > 6 or int(values[0]) < 1):
+            if values and (
+                not values[0].isascii()
+                or not values[0].isdigit()
+                or len(values[0]) > 6
+                or int(values[0]) < 1
+            ):
                 raise ValidationError("Укажите номер страницы списка.")
             page = int(values[0]) if values else 1
             entries = self.ssh_ip_allowlist.listing(actor, (page - 1) * 20)
+            device_names = self.ssh_ip_allowlist.device_names(actor)
             self.state.audit(actor, "ssh.ip_allowlist", "listed", {"count": len(entries)})
             items = []
             for ip, expires, user in entries[:20]:
-                until = "без срока" if expires is None else dt.datetime.fromtimestamp(expires, tz=dt.UTC).strftime("%d.%m %H:%M UTC")
+                until = (
+                    "без срока"
+                    if expires is None
+                    else dt.datetime.fromtimestamp(expires, tz=dt.UTC).strftime("%d.%m %H:%M UTC")
+                )
                 suffix = f" · <code>{_safe(user)}</code>" if user is not None else ""
-                items.append(f"<code>{_safe(ip)}</code> · {_safe(until)}{suffix}")
+                device = f" · {_safe(device_names[ip])}" if ip in device_names else ""
+                items.append(f"<code>{_safe(ip)}</code>{device} · {_safe(until)}{suffix}")
             body = "\n".join(items) if items else "Доверенных адресов пока нет."
-            body += ("\n\nШтатный SSH-ключ и сетевой доступ по-прежнему нужны.\n"
-                     "<code>/sshtrust add IP 1h</code> — добавить на время\n"
-                     "<code>/sshtrust add IP permanent</code> — добавить без срока\n"
-                     "<code>/sshtrust remove IP</code> — удалить адрес")
+            body += (
+                "\n\nШтатный SSH-ключ и сетевой доступ по-прежнему нужны.\n"
+                "<code>/sshtrust add IP 1h Телефон</code> — добавить устройство на время\n"
+                "<code>/sshtrust add IP permanent</code> — добавить без срока\n"
+                "<code>/sshtrust remove IP</code> — удалить адрес"
+            )
             if page > 1:
-                navigation.append(button("←", f"sship:{page-1}"))
+                navigation.append(button("←", f"sship:{page - 1}"))
             if len(entries) > 20:
-                navigation.append(button("→", f"sship:{page+1}"))
-        elif action == "add" and len(values) in {1, 2}:
-            duration = values[1].lower() if len(values) == 2 else "1h"
+                navigation.append(button("→", f"sship:{page + 1}"))
+        elif action == "add" and 1 <= len(values) <= 8:
+            duration = values[1].lower() if len(values) >= 2 else "1h"
             seconds = None if duration == "permanent" else parse_ttl(duration)
-            ip = self.ssh_ip_allowlist.add(values[0], seconds, actor)
+            ip = self.ssh_ip_allowlist.add(values[0], seconds, actor, " ".join(values[2:]))
             body = f"Добавлен <code>{_safe(ip)}</code> · {_safe(_remaining(seconds))}."
         elif action == "remove" and len(values) == 1:
             count = self.ssh_ip_allowlist.remove(values[0], actor)
             body = "Доверие для адреса отозвано." if count else "Адреса уже нет в списке."
         else:
-            raise ValidationError("Используйте /sshtrust list, /sshtrust add IP 1h или /sshtrust remove IP.")
+            raise ValidationError(
+                "Используйте /sshtrust list, /sshtrust add IP 1h или /sshtrust remove IP."
+            )
         markup = keyboard(navigation + [button("Назад", "ui:access")])
         await self._show(chat_id, _screen("SSH без подтверждения", body), markup, message_id)
 
@@ -1793,9 +1732,7 @@ class BotApp:
     ) -> None:
         token = self.state.create_pending(admin_id, action, args)
         positive_style: ButtonStyle = (
-            "success"
-            if action in {"firewall.allow", "ssh.approval.enable"}
-            else "danger"
+            "success" if action in {"firewall.allow", "ssh.approval.enable"} else "danger"
         )
         keyboard_markup = keyboard(
             [
@@ -1823,7 +1760,7 @@ class BotApp:
     async def _execute_pending(
         self,
         chat_id: int,
-        message_id: int,
+        message_id: int | None,
         admin_id: int,
         token: str,
     ) -> None:
@@ -1852,11 +1789,7 @@ class BotApp:
             )
             keyboard = _access_keyboard()
         elif action == "firewall.extend":
-            remaining = (
-                int(result.get("remaining_seconds", 0))
-                if isinstance(result, dict)
-                else 0
-            )
+            remaining = int(result.get("remaining_seconds", 0)) if isinstance(result, dict) else 0
             body = (
                 "🟢 <b>Доступ продлён</b>\n"
                 f"IP: <code>{_safe(args['ip'])}</code>\n"
@@ -1932,24 +1865,16 @@ class BotApp:
         elif action == "firewall.revoke":
             removed = bool(result.get("removed")) if isinstance(result, dict) else False
             state = "удалён" if removed else "уже отсутствовал"
-            body = (
-                "🟢 <b>Whitelist обновлён</b>\n"
-                f"IP <code>{_safe(args['ip'])}</code> {state}."
-            )
+            body = f"🟢 <b>Whitelist обновлён</b>\nIP <code>{_safe(args['ip'])}</code> {state}."
             keyboard = _access_keyboard()
         elif action == "service.restart":
-            body = (
-                "🟢 <b>Сервис перезапущен</b>\n"
-                f"<code>{_safe(args['unit'])}</code>"
-            )
+            body = f"🟢 <b>Сервис перезапущен</b>\n<code>{_safe(args['unit'])}</code>"
             keyboard = {
                 "inline_keyboard": [
                     [
                         {
                             "text": "Открыть сервис",
-                            "callback_data": (
-                                f"svc:{_service_token(str(args['unit']))}"
-                            ),
+                            "callback_data": (f"svc:{_service_token(str(args['unit']))}"),
                         }
                     ],
                     [{"text": "⌂ Главная", "callback_data": "ui:home"}],
@@ -1991,10 +1916,16 @@ class BotApp:
                 raise ValidationError("Запрос уже завершён или истёк")
             parse_ip(current.request.remote_ip)
             self.input_modes[admin_id] = f"trust_ttl:{token}"
-            await self._show(chat_id, _screen("Свой срок доступа",
-                "Отправьте срок: <code>15m</code>, <code>3h</code> или <code>5d</code>. "
-                "От 1 минуты до 7 дней. Введите до истечения запроса."),
-                keyboard([button("Отмена", "ui:access")]), message_id)
+            await self._show(
+                chat_id,
+                _screen(
+                    "Свой срок доступа",
+                    "Отправьте срок: <code>15m</code>, <code>3h</code> или <code>5d</code>. "
+                    "От 1 минуты до 7 дней. Введите до истечения запроса.",
+                ),
+                keyboard([button("Отмена", "ui:access")]),
+                message_id,
+            )
         elif data.startswith("ssht:"):
             pieces = data.split(":")
             if len(pieces) != 3 or not pieces[2].isdigit():
@@ -2010,8 +1941,11 @@ class BotApp:
                 self._require_owner(chat_id, admin_id)
             try:
                 grant = self.ssh_trust.grant(
-                    trusted_request.user, trusted_request.remote_ip, trusted_request.service,
-                    ttl_seconds, admin_id,
+                    trusted_request.user,
+                    trusted_request.remote_ip,
+                    trusted_request.service,
+                    ttl_seconds,
+                    admin_id,
                 )
             except (ValueError, OSError, sqlite3.Error) as exc:
                 raise ValidationError("не удалось выдать доверие для IP") from exc
@@ -2019,19 +1953,27 @@ class BotApp:
             if approved is None:
                 raise ValidationError("SSH-запрос уже завершён")
             self.state.audit(
-                admin_id, "ssh.trust.granted", "confirmed",
-                {"ip": trusted_request.remote_ip, "user": trusted_request.user,
-                 "ttl_seconds": ttl_seconds, "expires_at": grant["expires_at"]},
+                admin_id,
+                "ssh.trust.granted",
+                "confirmed",
+                {
+                    "ip": trusted_request.remote_ip,
+                    "user": trusted_request.user,
+                    "ttl_seconds": ttl_seconds,
+                    "expires_at": grant["expires_at"],
+                },
             )
             until = dt.datetime.fromtimestamp(
-                int(grant["expires_at"]), tz=dt.UTC,
+                int(grant["expires_at"]),
+                tz=dt.UTC,
             ).strftime("%d.%m.%Y %H:%M UTC")
             await self._show(
                 chat_id,
                 _screen(
                     "Доверие выдано",
                     (
-                        f"🟢 <b>{'RDP' if trusted_request.service == 'xrdp-sesman' else 'SSH'} вход разрешён</b>\n"
+                        f"🟢 <b>{'RDP' if trusted_request.service == 'xrdp-sesman' else 'SSH'} "
+                        "вход разрешён</b>\n"
                         f"Пользователь: <code>{_safe(trusted_request.user)}</code>\n"
                         f"IP: <code>{_safe(trusted_request.remote_ip)}</code>\n"
                         f"Срок: <b>{_safe(format_ttl(ttl_seconds))}</b>\n"
@@ -2041,10 +1983,12 @@ class BotApp:
                         "Пароль/ключ и сетевой whitelist обязательны."
                     ),
                 ),
-                {"inline_keyboard": [
-                    [button("Список и отзыв", "ui:trustlist", style="primary")],
-                    [button("Главная", "ui:home")],
-                ]},
+                {
+                    "inline_keyboard": [
+                        [button("Список и отзыв", "ui:trustlist", style="primary")],
+                        [button("Главная", "ui:home")],
+                    ]
+                },
                 message_id,
             )
         elif data.startswith("ssha:"):
@@ -2061,7 +2005,9 @@ class BotApp:
             await self._show(
                 chat_id,
                 _screen(
-                    "RDP вход разрешён" if request.service == "xrdp-sesman" else "SSH вход разрешён",
+                    "RDP вход разрешён"
+                    if request.service == "xrdp-sesman"
+                    else "SSH вход разрешён",
                     (
                         "🟢 <b>Сессия может продолжить вход</b>\n\n"
                         f"Пользователь: <code>{_safe(request.user)}</code>\n"
@@ -2085,7 +2031,9 @@ class BotApp:
             await self._show(
                 chat_id,
                 _screen(
-                    "RDP вход отклонён" if request.service == "xrdp-sesman" else "SSH вход отклонён",
+                    "RDP вход отклонён"
+                    if request.service == "xrdp-sesman"
+                    else "SSH вход отклонён",
                     (
                         "🔴 <b>Сессия не получит доступ</b>\n\n"
                         f"Пользователь: <code>{_safe(request.user)}</code>\n"
@@ -2109,9 +2057,7 @@ class BotApp:
             if not raw_minutes.isdigit():
                 raise ValidationError("invalid event window")
             minutes = max(1, min(int(raw_minutes), 1440))
-            await self._show_events(
-                chat_id, admin_id, message_id, minutes=minutes
-            )
+            await self._show_events(chat_id, admin_id, message_id, minutes=minutes)
         elif data == "ui:updates":
             await self._show_updates(chat_id, admin_id, message_id)
         elif data == "ui:diagnostics":
@@ -2122,7 +2068,9 @@ class BotApp:
         elif data == "ui:ssh_ip_trust":
             await self._manage_ssh_ips(chat_id, admin_id, [], message_id)
         elif data.startswith("sship:"):
-            await self._manage_ssh_ips(chat_id, admin_id, ["list", data.split(":", 1)[1]], message_id)
+            await self._manage_ssh_ips(
+                chat_id, admin_id, ["list", data.split(":", 1)[1]], message_id
+            )
         elif data == "ui:trustlist":
             await self._show_trusted_ssh(chat_id, admin_id, message_id)
         elif data.startswith("sshtrc:"):
@@ -2135,7 +2083,9 @@ class BotApp:
             if revoked is None:
                 raise ValidationError("доверие уже истекло или было удалено")
             self.state.audit(
-                admin_id, "ssh.trust.revoked", "confirmed",
+                admin_id,
+                "ssh.trust.revoked",
+                "confirmed",
                 {"ip": revoked["remote_ip"], "user": revoked["ssh_user"]},
             )
             await self._show_trusted_ssh(chat_id, admin_id, message_id)
@@ -2158,10 +2108,12 @@ class BotApp:
                         f"{_safe(selected_grant['remote_ip'])}</code>"
                     ),
                 ),
-                {"inline_keyboard": [
-                    [button("Отозвать", f"sshtrc:{identifier}", style="danger")],
-                    [button("Отмена", "ui:trustlist")],
-                ]},
+                {
+                    "inline_keyboard": [
+                        [button("Отозвать", f"sshtrc:{identifier}", style="danger")],
+                        [button("Отмена", "ui:trustlist")],
+                    ]
+                },
                 message_id,
             )
         elif data == "ui:accesslist":
@@ -2214,9 +2166,16 @@ class BotApp:
             await self._show_security(chat_id, admin_id, message_id)
         elif data.startswith("sec:"):
             fields = data.split(":")
-            if len(fields) != 3 or not fields[2].isascii() or not fields[2].isdigit() or len(fields[2]) > 6:
+            if (
+                len(fields) != 3
+                or not fields[2].isascii()
+                or not fields[2].isdigit()
+                or len(fields[2]) > 6
+            ):
                 raise ValidationError("Недопустимая страница безопасности.")
-            await self._show_security_inventory(chat_id, admin_id, fields[1], int(fields[2]), message_id)
+            await self._show_security_inventory(
+                chat_id, admin_id, fields[1], int(fields[2]), message_id
+            )
         elif data == "ui:sessions":
             await self._show_sessions(chat_id, admin_id, message_id)
         elif data == "ui:ssh":
@@ -2242,9 +2201,7 @@ class BotApp:
         elif data == "ui:revoke":
             await self._show_input(chat_id, admin_id, "revoke", message_id)
         elif data.startswith("acl:"):
-            await self._show_access_entry(
-                chat_id, admin_id, data.split(":", 1)[1], message_id
-            )
+            await self._show_access_entry(chat_id, admin_id, data.split(":", 1)[1], message_id)
         elif data.startswith("ext1:"):
             address = str(parse_ip(data.split(":", 1)[1]))
             await self._confirmed_request(
@@ -2267,7 +2224,7 @@ class BotApp:
             )
         elif data.startswith("perm:"):
             address = str(parse_ip(data.split(":", 1)[1]))
-            keyboard = {
+            confirmation_keyboard = {
                 "inline_keyboard": [
                     [
                         {
@@ -2288,7 +2245,7 @@ class BotApp:
                         "Используйте это только для доверенного стабильного адреса."
                     ),
                 ),
-                keyboard,
+                confirmation_keyboard,
                 message_id,
             )
         elif data.startswith("permc:"):
@@ -2318,9 +2275,7 @@ class BotApp:
                 raise ValidationError("мастер доступа устарел; начните заново")
             address = str(wizard["ip"])
             if raw_ttl == "custom":
-                await self._show_input(
-                    chat_id, admin_id, "allow_ttl", message_id
-                )
+                await self._show_input(chat_id, admin_id, "allow_ttl", message_id)
             else:
                 ttl = int(raw_ttl)
                 self.wizard.pop(admin_id, None)
@@ -2337,9 +2292,7 @@ class BotApp:
             await self._show_service(chat_id, admin_id, unit, message_id)
         elif data.startswith("logs:"):
             unit = await self._resolve_service_ref(data.split(":", 1)[1])
-            await self._show_service_logs(
-                chat_id, admin_id, unit, message_id
-            )
+            await self._show_service_logs(chat_id, admin_id, unit, message_id)
         elif data.startswith("restart:"):
             unit = await self._resolve_service_ref(data.split(":", 1)[1])
             await self._confirmed_request(
@@ -2360,9 +2313,7 @@ class BotApp:
             self.wizard.pop(admin_id, None)
             await self._show_home(chat_id, message_id)
 
-    async def _handle_text_input(
-        self, chat_id: int, admin_id: int, text: str
-    ) -> bool:
+    async def _handle_text_input(self, chat_id: int, admin_id: int, text: str) -> bool:
         mode = self.input_modes.get(admin_id)
         if mode is None:
             return False
@@ -2563,11 +2514,7 @@ class BotApp:
             chat = message.get("chat", {}) if isinstance(message, dict) else {}
             chat_id = int(chat.get("id", 0)) if isinstance(chat, dict) else 0
             chat_type = str(chat.get("type", "")) if isinstance(chat, dict) else ""
-            message_id = (
-                int(message.get("message_id", 0))
-                if isinstance(message, dict)
-                else 0
-            )
+            message_id = int(message.get("message_id", 0)) if isinstance(message, dict) else 0
             if chat_type != "private" or not chat_id or not message_id:
                 await self.api.answer_callback(callback_id, "Только личный чат")
                 return
@@ -2584,9 +2531,7 @@ class BotApp:
                 "ui:events",
                 "ui:updates",
                 "ui:diagnostics",
-            } or data.startswith(
-                ("logs:", "audit:", "events:", "ssh2fa:", "sec:")
-            ):
+            } or data.startswith(("logs:", "audit:", "events:", "ssh2fa:", "sec:")):
                 feedback = "Обновляю…"
             elif data.startswith(("confirm:", "ssha:", "sshd:", "ssht:", "sshtrc:")):
                 feedback = "Выполняю…"
@@ -2678,7 +2623,12 @@ class BotApp:
         request: SshApprovalRequest,
     ) -> None:
         try:
-            self.state.audit(0, "ssh.approval.request", "pending", {"ip": request.remote_ip, "user": request.user, "service": request.service})
+            self.state.audit(
+                0,
+                "ssh.approval.request",
+                "pending",
+                {"ip": request.remote_ip, "user": request.user, "service": request.service},
+            )
         except sqlite3.Error:
             logging.exception("Could not record pending login in the local database")
         body = (
@@ -2694,12 +2644,18 @@ class BotApp:
                 button("Разрешить 1 раз", f"ssha:{token}", style="success"),
                 button("Отклонить", f"sshd:{token}", style="danger"),
             ],
-            [button("Разрешить 10 ч", f"ssht:{token}:36000"),
-             button("Разрешить 20 ч", f"ssht:{token}:72000")],
-            [button("Разрешить 1 день", f"ssht:{token}:86400"),
-             button("Разрешить 2 дня", f"ssht:{token}:172800")],
-            [button("Разрешить 3 дня", f"ssht:{token}:259200"),
-             button("Разрешить 7 дней", f"ssht:{token}:604800")],
+            [
+                button("Разрешить 10 ч", f"ssht:{token}:36000"),
+                button("Разрешить 20 ч", f"ssht:{token}:72000"),
+            ],
+            [
+                button("Разрешить 1 день", f"ssht:{token}:86400"),
+                button("Разрешить 2 дня", f"ssht:{token}:172800"),
+            ],
+            [
+                button("Разрешить 3 дня", f"ssht:{token}:259200"),
+                button("Разрешить 7 дней", f"ssht:{token}:604800"),
+            ],
             [button("15 минут", f"ssht:{token}:900"), button("1 час", f"ssht:{token}:3600")],
             [button("Свой срок", f"sshtc:{token}", style="primary")],
         )
@@ -2707,20 +2663,31 @@ class BotApp:
             parse_ip(request.remote_ip)
         except ValidationError:
             # Without a verified client address, never persist an approval.
-            keyboard_markup = keyboard([
-                button("Разрешить 1 раз", f"ssha:{token}", style="success"),
-                button("Отклонить", f"sshd:{token}", style="danger"),
-            ])
+            keyboard_markup = keyboard(
+                [
+                    button("Разрешить 1 раз", f"ssha:{token}", style="success"),
+                    button("Отклонить", f"sshd:{token}", style="danger"),
+                ]
+            )
         delivered = 0
         for admin_id in self.config.admin_ids:
             markup = keyboard_markup
             if request.service == "sshd" and admin_id != self.owner_id:
-                markup = keyboard([button("Разрешить 1 раз", f"ssha:{token}", style="success"),
-                                   button("Отклонить", f"sshd:{token}", style="danger")])
+                markup = keyboard(
+                    [
+                        button("Разрешить 1 раз", f"ssha:{token}", style="success"),
+                        button("Отклонить", f"sshd:{token}", style="danger"),
+                    ]
+                )
             try:
                 await self.api.send_message(
                     admin_id,
-                    _screen("RDP Access Gate" if request.service == "xrdp-sesman" else "SSH Access Gate", body),
+                    _screen(
+                        "RDP Access Gate"
+                        if request.service == "xrdp-sesman"
+                        else "SSH Access Gate",
+                        body,
+                    ),
                     markup,
                 )
                 delivered += 1
@@ -2736,11 +2703,19 @@ class BotApp:
         decision: str,
     ) -> None:
         details = {"ip": request.remote_ip, "user": request.user, "service": request.service}
-        print(f"TelegramGuard login service={request.service} user={request.user!r} ip={request.remote_ip!r} decision={decision}", flush=True)
+        print(
+            f"TelegramGuard login service={request.service} user={request.user!r} "
+            f"ip={request.remote_ip!r} decision={decision}",
+            flush=True,
+        )
         self.state.audit(0, "ssh.approval.result", decision, details)
         if decision == "trusted":
-            self.state.audit(0, "ssh.approval.trusted", "confirmed",
-                             {"ip": request.remote_ip, "user": request.user})
+            self.state.audit(
+                0,
+                "ssh.approval.trusted",
+                "confirmed",
+                {"ip": request.remote_ip, "user": request.user},
+            )
         elif decision == "timeout":
             self.state.audit(
                 0,
@@ -2757,11 +2732,7 @@ class BotApp:
             )
 
     async def _notify_admins(self, title: str, body: str) -> None:
-        keyboard = {
-            "inline_keyboard": [
-                [{"text": "Открыть панель", "callback_data": "ui:home"}]
-            ]
-        }
+        keyboard = {"inline_keyboard": [[{"text": "Открыть панель", "callback_data": "ui:home"}]]}
         for admin_id in self.config.admin_ids:
             with contextlib.suppress(TelegramAPIError):
                 await self.api.send_message(
@@ -2795,9 +2766,15 @@ class BotApp:
 
     async def _watchdog_check(self) -> None:
         try:
-            await notify_new(self.api, self.owner_id, Path(self.config.state_db).with_name("security-alerts.json"))
+            await notify_new(
+                self.api,
+                self.owner_id,
+                Path(self.config.state_db).with_name("security-alerts.json"),
+            )
         except (OSError, TelegramAPIError) as error:
-            logging.getLogger(__name__).warning("Security alert could not be recorded: %s", type(error).__name__)
+            logging.getLogger(__name__).warning(
+                "Security alert could not be recorded: %s", type(error).__name__
+            )
 
         try:
             status = await self.helper.call("host.status")
@@ -2825,11 +2802,7 @@ class BotApp:
             await self._set_alert(
                 "ram",
                 ram >= self.config.ram_alert_threshold,
-                (
-                    "🟡 RAM достигла "
-                    f"<b>{ram}%</b> "
-                    f"(порог {self.config.ram_alert_threshold}%)."
-                ),
+                (f"🟡 RAM достигла <b>{ram}%</b> (порог {self.config.ram_alert_threshold}%)."),
                 "🟢 Использование RAM вернулось ниже порога.",
             )
             await self._set_alert(
@@ -2856,10 +2829,7 @@ class BotApp:
         firewall = await self.helper.call("firewall.health")
         approval = await self._approval_status()
         approval_enabled = bool(approval.get("enabled"))
-        approval_ready = (
-            bool(approval.get("ready"))
-            and bool(approval.get("broker_active"))
-        )
+        approval_ready = bool(approval.get("ready")) and bool(approval.get("broker_active"))
 
         if approval_enabled:
             await self._set_alert(
@@ -2872,10 +2842,7 @@ class BotApp:
                 "🟢 Telegram 2FA снова полностью готов.",
             )
         elif isinstance(firewall, dict):
-            firewall_ok = (
-                firewall.get("mode") == "nft"
-                and bool(firewall.get("active"))
-            )
+            firewall_ok = firewall.get("mode") == "nft" and bool(firewall.get("active"))
             await self._set_alert(
                 "firewall",
                 not firewall_ok,
@@ -2901,18 +2868,13 @@ class BotApp:
         units = managed if isinstance(managed, list) else []
         for raw_unit in units[:20]:
             unit = validate_unit(str(raw_unit))
-            raw_status = await self.helper.call(
-                "service.status", {"unit": unit}
-            )
+            raw_status = await self.helper.call("service.status", {"unit": unit})
             fields = _service_fields(str(raw_status))
             active = fields.get("ActiveState") == "active"
             await self._set_alert(
                 f"service:{unit}",
                 not active,
-                (
-                    f"🔴 Сервис <code>{_safe(unit)}</code> "
-                    "не находится в состоянии active."
-                ),
+                (f"🔴 Сервис <code>{_safe(unit)}</code> не находится в состоянии active."),
                 f"🟢 Сервис <code>{_safe(unit)}</code> восстановлен.",
             )
 
@@ -2943,9 +2905,7 @@ class BotApp:
         try:
             while True:
                 try:
-                    updates = await self.api.get_updates(
-                        offset, self.config.poll_timeout
-                    )
+                    updates = await self.api.get_updates(offset, self.config.poll_timeout)
                     for update in updates:
                         update_id = update.get("update_id")
                         if isinstance(update_id, int):

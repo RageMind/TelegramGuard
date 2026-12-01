@@ -13,7 +13,13 @@ from telegram_guard.security_inventory import changes, scanner_result
 
 
 def finding(identifier: str, severity: str = "HIGH") -> dict:
-    return {"id": identifier, "severity": severity, "package": "example<&", "installed": "1", "fixed": "2"}
+    return {
+        "id": identifier,
+        "severity": severity,
+        "package": "example<&",
+        "installed": "1",
+        "fixed": "2",
+    }
 
 
 @pytest.mark.asyncio
@@ -22,8 +28,12 @@ async def test_security_callback_requires_owner_private_chat():
     app.owner_id = 42
     app.input_modes = {}
     app._show = AsyncMock()
-    for chat, actor, action in [(41, 41, "sec:updates:0"), (41, 42, "sec:updates:0"),
-                                (42, 42, "sec:unknown:0"), (42, 42, "sec:updates:-1")]:
+    for chat, actor, action in [
+        (41, 41, "sec:updates:0"),
+        (41, 42, "sec:updates:0"),
+        (42, 42, "sec:unknown:0"),
+        (42, 42, "sec:updates:-1"),
+    ]:
         with pytest.raises(ValidationError):
             await app._handle_callback(chat, 1, actor, action)
     await app._handle_callback(42, 1, 42, "sec:updates:999")
@@ -51,13 +61,24 @@ async def test_alert_is_deduplicated_and_accepts_fresh_partial_results(tmp_path,
 
 
 def test_scanner_keeps_worst_severity_and_only_confirms_completed_history():
-    raw = json.dumps({"Results": [{"Vulnerabilities": [
-        {"VulnerabilityID": "CVE-1", "PkgName": "p", "Severity": "LOW"},
-        {"VulnerabilityID": "CVE-1", "PkgName": "p", "Severity": "CRITICAL"},
-    ]}]})
+    raw = json.dumps(
+        {
+            "Results": [
+                {
+                    "Vulnerabilities": [
+                        {"VulnerabilityID": "CVE-1", "PkgName": "p", "Severity": "LOW"},
+                        {"VulnerabilityID": "CVE-1", "PkgName": "p", "Severity": "CRITICAL"},
+                    ]
+                }
+            ]
+        }
+    )
     old = {"containers": [{"name": "db", "id": "old"}], "images": {"old": scanner_result(raw, 1)}}
-    new = {"checked": 2, "containers": [{"name": "db", "id": "new"}],
-           "images": {"new": {"checked": 2, "findings": [], "error": "timeout"}}}
+    new = {
+        "checked": 2,
+        "containers": [{"name": "db", "id": "new"}],
+        "images": {"new": {"checked": 2, "findings": [], "error": "timeout"}},
+    }
     assert changes(old, new) == []
     del new["images"]["new"]["error"]
     assert changes(old, new)[0]["severity"] == "CRITICAL"

@@ -47,9 +47,7 @@ class HelperServer:
             return False
         return int(uid) == self.allowed_uid
 
-    async def handle(
-        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
-    ) -> None:
+    async def handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         if not self._peer_allowed(writer):
             writer.close()
             await writer.wait_closed()
@@ -81,8 +79,7 @@ class HelperServer:
         except OSError as exc:
             detail = exc.strerror or type(exc).__name__
             print(
-                f"{BRAND}: helper action {action or '?'} failed: "
-                f"{type(exc).__name__}: {detail}",
+                f"{BRAND}: helper action {action or '?'} failed: {type(exc).__name__}: {detail}",
                 file=sys.stderr,
                 flush=True,
             )
@@ -93,18 +90,14 @@ class HelperServer:
             }
         except Exception as exc:
             print(
-                f"{BRAND}: helper action {action or '?'} failed: "
-                f"{type(exc).__name__}: {exc}",
+                f"{BRAND}: helper action {action or '?'} failed: {type(exc).__name__}: {exc}",
                 file=sys.stderr,
                 flush=True,
             )
             response = {
                 "id": request_id,
                 "ok": False,
-                "error": (
-                    "unexpected helper failure: "
-                    f"{type(exc).__name__}"
-                )[:240],
+                "error": (f"unexpected helper failure: {type(exc).__name__}")[:240],
             }
 
         wire = (json.dumps(response, separators=(",", ":")) + "\n").encode()
@@ -140,7 +133,9 @@ class HelperServer:
         if action == "ssh.approval.status":
             status = self.ssh_approval.status()
             try:
-                status["rdp_enabled"] = "account required pam_exec.so quiet seteuid /opt/telegram-guard/venv/bin/telegram-guard-pam" in Path("/etc/pam.d/xrdp-sesman").read_text()
+                rdp_gate = "account required pam_exec.so quiet seteuid "
+                rdp_gate += "/opt/telegram-guard/venv/bin/telegram-guard-pam"
+                status["rdp_enabled"] = rdp_gate in Path("/etc/pam.d/xrdp-sesman").read_text()
             except OSError:
                 status["rdp_enabled"] = False
             return status
