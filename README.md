@@ -178,6 +178,24 @@ Advanced command compatibility remains available for administrators, but the pro
 
 ### Access manager
 
+In **Доступ → SSH без подтверждения**, the Telegram owner can manage exact
+IPv4 and IPv6 addresses. This list is checked after SSH public-key
+authentication and is separate from network access rules.
+
+```text
+/sshtrust list
+/sshtrust add 203.0.113.8 1h
+/sshtrust add 2001:db8::8 permanent
+/sshtrust remove 203.0.113.8
+```
+
+The default expiration is one hour. Duration values range from `1m` to `7d`.
+With several admins, set `TELEGRAM_OWNER_ID` to the authorized owner from
+`TELEGRAM_ADMIN_IDS`. If there is one admin, that account is the owner.
+Existing time-limited owner grants retain their original SSH account scope.
+The bot records changes and broker decisions, and lookup errors fall back to
+ordinary Telegram approval.
+
 The Access screen shows structured whitelist entries.
 
 Temporary access supports:

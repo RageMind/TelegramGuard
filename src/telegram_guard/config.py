@@ -93,6 +93,7 @@ class BotConfig:
     state_db: str
     helper_socket: str
     strict_login_approval: bool = False
+    owner_id: int | None = None
 
     @classmethod
     def from_env(cls) -> BotConfig:
@@ -117,9 +118,13 @@ class BotConfig:
             raise ConfigError(
                 "STATE_DB, HELPER_SOCKET and SSH_APPROVAL_SOCKET must be absolute paths"
             )
+        admin_ids = _csv_ints("TELEGRAM_ADMIN_IDS")
+        owner_raw = os.environ.get("TELEGRAM_OWNER_ID", "").strip()
+        if owner_raw and (not owner_raw.isascii() or not owner_raw.isdecimal() or int(owner_raw) not in admin_ids):
+            raise ConfigError("TELEGRAM_OWNER_ID must be one configured Telegram admin")
         return cls(
             token=token,
-            admin_ids=_csv_ints("TELEGRAM_ADMIN_IDS"),
+            admin_ids=admin_ids,
             poll_timeout=_int("TELEGRAM_POLL_TIMEOUT", 25, 5, 50),
             rate_limit_per_minute=_int("RATE_LIMIT_PER_MINUTE", 20, 5, 120),
             alert_interval_seconds=_int(
@@ -142,6 +147,7 @@ class BotConfig:
             state_db=state_db,
             helper_socket=helper_socket,
             strict_login_approval=_bool("STRICT_LOGIN_APPROVAL", False),
+            owner_id=int(owner_raw) if owner_raw else None,
         )
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import os
 import secrets
 import socket
@@ -155,7 +156,12 @@ class SshApprovalBroker:
             # Only root clients are allowed to ask. The trusted identity is
             # checked AFTER OpenSSH authentication via PAM account phase.
             # Any state-store error fails closed rather than allowing a bypass.
-            if self.is_trusted is not None and self.is_trusted(request):
+            try:
+                trusted = self.is_trusted is not None and self.is_trusted(request)
+            except Exception:
+                logging.exception("Trust check failed, requesting explicit Telegram approval")
+                trusted = False
+            if trusted:
                 decision = "trusted"
                 writer.write((json.dumps({"ok": True, "decision": "approve"}) + "\n").encode())
                 await writer.drain()
@@ -186,6 +192,7 @@ class SshApprovalBroker:
             writer.write((json.dumps(response, separators=(",", ":")) + "\n").encode())
             await writer.drain()
         except Exception:
+            decision = "error"
             response = {"ok": False, "decision": "error"}
             writer.write((json.dumps(response, separators=(",", ":")) + "\n").encode())
             with contextlib.suppress(ConnectionError, BrokenPipeError):

@@ -5,6 +5,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import html
+import logging
 import sqlite3
 import sys
 from typing import Any
@@ -22,6 +23,7 @@ from telegram_guard.security import (
     validate_unit,
 )
 from telegram_guard.ssh_approval import SshApprovalBroker, SshApprovalRequest
+from telegram_guard.ssh_ip_allowlist import SshIpAllowlist
 from telegram_guard.ssh_trust import SSH_TRUST_CHOICES, SshTrustStore
 from telegram_guard.state import StateStore
 from telegram_guard.telegram_api import TelegramAPI, TelegramAPIError
@@ -352,6 +354,8 @@ class BotApp:
         self.helper = HelperClient(config.helper_socket)
         self.state = StateStore(config.state_db)
         self.ssh_trust = SshTrustStore(config.state_db)
+        self.ssh_ip_allowlist = SshIpAllowlist(config.state_db)
+        self.owner_id = config.owner_id or (config.admin_ids[0] if len(config.admin_ids) == 1 else None)
         self.rate = RateLimiter(config.rate_limit_per_minute)
         self.input_modes: dict[int, str] = {}
         self.wizard: dict[int, dict[str, Any]] = {}
@@ -361,10 +365,17 @@ class BotApp:
             config.ssh_approval_timeout,
             self._on_ssh_approval_request,
             self._on_ssh_approval_result,
-            is_trusted=lambda req: self.ssh_trust.remaining(
-                req.user, req.remote_ip, req.service,
-            ) > 0,
+            is_trusted=self._trusted_approval,
         )
+
+    def _trusted_approval(self, request: SshApprovalRequest) -> bool:
+        if request.service == "sshd":
+            return self.owner_id is not None and self.ssh_ip_allowlist.contains(request.remote_ip, request.user, self.owner_id)
+        return self.ssh_trust.remaining(request.user, request.remote_ip, request.service) > 0
+
+    def _require_owner(self, chat_id: int, actor: int) -> None:
+        if actor != self.owner_id or chat_id != actor:
+            raise ValidationError("Белый список SSH доступен только владельцу в личном чате.")
 
     def _is_admin(self, user_id: int) -> bool:
         return user_id in self.config.admin_ids
@@ -903,19 +914,16 @@ class BotApp:
             ),
         ]
         details = (
-            "1. OpenSSH проверяет логин и пароль/ключ.\n"
-            "2. PAM вызывает TelegramGuard.\n"
-            "3. В Telegram можно разрешить вход один раз или на 10–20 часов / 1–7 дней.\n"
-            "4. Для указанного IP + SSH-пользователя действует временное доверие.\n"
-            "5. Пароль/ключ обязателен; ошибка broker = отказ во входе."
+            "После первичной аутентификации PAM вызывает TelegramGuard. "
+            "SSH с доверенного IP проходит без сообщения в Telegram. "
+            "Другие разрешённые сетью подключения требуют подтверждения."
         )
         if self.config.strict_login_approval:
             rows.append(("RDP 2FA", "PAM ON" if approval.get("rdp_enabled") else "OFF"))
             details = (
-                "Общий IP whitelist для SSH и RDP. "
-                 "Пароль/ключ обязательны; подтверждение один раз или на выбранный срок. "
-                "Доверие привязано к IP, пользователю и протоколу. "
-                "IP вне whitelist блокируется до аутентификации."
+                "Сетевой список отвечает за доступ к портам SSH и RDP. "
+                "Белый список SSH отключает только подтверждение в Telegram после аутентификации SSH. "
+                "Другие адреса проходят обычное подтверждение."
             )
             note = "Строгий режим. Изменение политики только локально."
         view = dashboard_screen(
@@ -976,7 +984,9 @@ class BotApp:
                     button("Диагностика", "ui:diagnostics"),
                 ]
             )
-        keyboard_rows.append([button("Временные разрешения SSH/RDP", "ui:trustlist", style="primary")])
+        if admin_id == self.owner_id:
+            keyboard_rows.append([button("SSH без подтверждения", "ui:ssh_ip_trust", style="primary")])
+            keyboard_rows.append([button("Временные разрешения SSH/RDP", "ui:trustlist")])
         keyboard_rows.append(
             [
                 button("Обновить", "ui:access"),
@@ -1652,12 +1662,13 @@ class BotApp:
         admin_id: int,
         message_id: int | None = None,
     ) -> None:
+        self._require_owner(chat_id, admin_id)
         grants = self.ssh_trust.listing()
         self.state.audit(admin_id, "ssh.trust.list", "ok", {"count": len(grants)})
         if grants:
             lines = [
                 "🟢 <b>Временные исключения Telegram 2FA</b>",
-                "Пароль/ключ и whitelist по-прежнему обязательны.\n",
+                "Первичная аутентификация и сетевой доступ по-прежнему обязательны.\n",
             ]
             rows: list[list[dict[str, str]]] = []
             for entry in grants:
@@ -1695,6 +1706,43 @@ class BotApp:
         await self._show(
             chat_id, _screen("Временные разрешения SSH/RDP", body), markup, message_id,
         )
+
+    async def _manage_ssh_ips(self, chat_id: int, actor: int, args: list[str], message_id: int | None = None) -> None:
+        self._require_owner(chat_id, actor)
+        action, *values = args or ["list"]
+        navigation = [button("Список", "ui:ssh_ip_trust")]
+        if action == "list" and len(values) <= 1:
+            if values and (not values[0].isascii() or not values[0].isdigit() or len(values[0]) > 6 or int(values[0]) < 1):
+                raise ValidationError("Укажите номер страницы списка.")
+            page = int(values[0]) if values else 1
+            entries = self.ssh_ip_allowlist.listing(actor, (page - 1) * 20)
+            self.state.audit(actor, "ssh.ip_allowlist", "listed", {"count": len(entries)})
+            items = []
+            for ip, expires, user in entries[:20]:
+                until = "без срока" if expires is None else dt.datetime.fromtimestamp(expires, tz=dt.UTC).strftime("%d.%m %H:%M UTC")
+                suffix = f" · <code>{_safe(user)}</code>" if user is not None else ""
+                items.append(f"<code>{_safe(ip)}</code> · {_safe(until)}{suffix}")
+            body = "\n".join(items) if items else "Доверенных адресов пока нет."
+            body += ("\n\nШтатный SSH-ключ и сетевой доступ по-прежнему нужны.\n"
+                     "<code>/sshtrust add IP 1h</code> — добавить на время\n"
+                     "<code>/sshtrust add IP permanent</code> — добавить без срока\n"
+                     "<code>/sshtrust remove IP</code> — удалить адрес")
+            if page > 1:
+                navigation.append(button("←", f"sship:{page-1}"))
+            if len(entries) > 20:
+                navigation.append(button("→", f"sship:{page+1}"))
+        elif action == "add" and len(values) in {1, 2}:
+            duration = values[1].lower() if len(values) == 2 else "1h"
+            seconds = None if duration == "permanent" else parse_ttl(duration)
+            ip = self.ssh_ip_allowlist.add(values[0], seconds, actor)
+            body = f"Добавлен <code>{_safe(ip)}</code> · {_safe(_remaining(seconds))}."
+        elif action == "remove" and len(values) == 1:
+            count = self.ssh_ip_allowlist.remove(values[0], actor)
+            body = "Доверие для адреса отозвано." if count else "Адреса уже нет в списке."
+        else:
+            raise ValidationError("Используйте /sshtrust list, /sshtrust add IP 1h или /sshtrust remove IP.")
+        markup = keyboard(navigation + [button("Назад", "ui:access")])
+        await self._show(chat_id, _screen("SSH без подтверждения", body), markup, message_id)
 
     async def _show_ttl_choice(
         self,
@@ -1939,6 +1987,8 @@ class BotApp:
             if current is None or current.future.done():
                 raise ValidationError("SSH-запрос уже завершён или истёк")
             trusted_request = current.request
+            if trusted_request.service == "sshd":
+                self._require_owner(chat_id, admin_id)
             try:
                 grant = self.ssh_trust.grant(
                     trusted_request.user, trusted_request.remote_ip, trusted_request.service,
@@ -2050,9 +2100,14 @@ class BotApp:
         elif data == "ui:access":
             self.wizard.pop(admin_id, None)
             await self._show_access(chat_id, admin_id, message_id)
+        elif data == "ui:ssh_ip_trust":
+            await self._manage_ssh_ips(chat_id, admin_id, [], message_id)
+        elif data.startswith("sship:"):
+            await self._manage_ssh_ips(chat_id, admin_id, ["list", data.split(":", 1)[1]], message_id)
         elif data == "ui:trustlist":
             await self._show_trusted_ssh(chat_id, admin_id, message_id)
         elif data.startswith("sshtrc:"):
+            self._require_owner(chat_id, admin_id)
             identifier = data.split(":", 1)[1]
             try:
                 revoked = self.ssh_trust.revoke(identifier)
@@ -2066,6 +2121,7 @@ class BotApp:
             )
             await self._show_trusted_ssh(chat_id, admin_id, message_id)
         elif data.startswith("sshtr:"):
+            self._require_owner(chat_id, admin_id)
             identifier = data.split(":", 1)[1]
             selected_grant = next(
                 (row for row in self.ssh_trust.listing() if row["id"] == identifier),
@@ -2391,6 +2447,9 @@ class BotApp:
         if command == "/whitelist":
             await self._show_access(chat_id, admin_id)
             return
+        if command == "/sshtrust":
+            await self._manage_ssh_ips(chat_id, admin_id, args)
+            return
         if command == "/allow":
             if not args:
                 await self._show_input(chat_id, admin_id, "allow_ip")
@@ -2591,12 +2650,10 @@ class BotApp:
         token: str,
         request: SshApprovalRequest,
     ) -> None:
-        self.state.audit(
-            0,
-            "ssh.approval.request",
-            "pending",
-            {"ip": request.remote_ip, "user": request.user},
-        )
+        try:
+            self.state.audit(0, "ssh.approval.request", "pending", {"ip": request.remote_ip, "user": request.user, "service": request.service})
+        except sqlite3.Error:
+            logging.exception("Could not record pending login in the local database")
         body = (
             f"🟡 <b>{'RDP' if request.service == 'xrdp-sesman' else 'SSH'} SIGN-IN WAITING</b>\n"
             "Первичная аутентификация уже успешна. Доступ ещё не открыт.\n\n"
@@ -2629,11 +2686,15 @@ class BotApp:
             ])
         delivered = 0
         for admin_id in self.config.admin_ids:
+            markup = keyboard_markup
+            if request.service == "sshd" and admin_id != self.owner_id:
+                markup = keyboard([button("Разрешить 1 раз", f"ssha:{token}", style="success"),
+                                   button("Отклонить", f"sshd:{token}", style="danger")])
             try:
                 await self.api.send_message(
                     admin_id,
                     _screen("RDP Access Gate" if request.service == "xrdp-sesman" else "SSH Access Gate", body),
-                    keyboard_markup,
+                    markup,
                 )
                 delivered += 1
             except TelegramAPIError:
@@ -2647,6 +2708,9 @@ class BotApp:
         request: SshApprovalRequest,
         decision: str,
     ) -> None:
+        details = {"ip": request.remote_ip, "user": request.user, "service": request.service}
+        print(f"TelegramGuard login service={request.service} user={request.user!r} ip={request.remote_ip!r} decision={decision}", flush=True)
+        self.state.audit(0, "ssh.approval.result", decision, details)
         if decision == "trusted":
             self.state.audit(0, "ssh.approval.trusted", "confirmed",
                              {"ip": request.remote_ip, "user": request.user})
