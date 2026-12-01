@@ -1,0 +1,11 @@
+[Unit]
+Description=Refresh TelegramGuard host and project status
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=true
+Unit=telegram-guard-security@quick.service
+
+[Install]
+WantedBy=timers.target
+

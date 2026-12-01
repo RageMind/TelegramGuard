@@ -1,0 +1,11 @@
+[Unit]
+Description=Scan installed Ubuntu packages and running images with Trivy
+
+[Timer]
+OnCalendar=*-*-* 04:45:00
+RandomizedDelaySec=15min
+Persistent=true
+Unit=telegram-guard-security@deep.service
+
+[Install]
+WantedBy=timers.target

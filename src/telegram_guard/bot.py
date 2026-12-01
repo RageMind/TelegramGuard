@@ -8,6 +8,7 @@ import html
 import logging
 import sqlite3
 import sys
+from pathlib import Path
 from typing import Any
 
 from telegram_guard import BRAND, PROJECT_URL, __version__
@@ -22,6 +23,8 @@ from telegram_guard.security import (
     parse_ttl,
     validate_unit,
 )
+from telegram_guard.security_inventory import read_snapshot
+from telegram_guard.security_panel import SNAPSHOT, TABS, notify_new, report
 from telegram_guard.ssh_approval import SshApprovalBroker, SshApprovalRequest
 from telegram_guard.ssh_ip_allowlist import SshIpAllowlist
 from telegram_guard.ssh_trust import SSH_TRUST_CHOICES, SshTrustStore
@@ -1164,6 +1167,10 @@ class BotApp:
         admin_id: int,
         message_id: int | None = None,
     ) -> None:
+        if admin_id == self.owner_id:
+            await self._show_security_inventory(chat_id, admin_id, "summary", 0, message_id)
+            return
+
         summary = await self.helper.call("ssh.summary", {"minutes": 60})
         sessions = await self.helper.call("host.sessions")
         firewall = await self.helper.call("firewall.health")
@@ -1221,6 +1228,18 @@ class BotApp:
             _security_keyboard(approval_active),
             message_id,
         )
+
+    async def _show_security_inventory(
+        self, chat_id: int, admin_id: int, tab: str, page: int, message_id: int | None
+    ) -> None:
+        if admin_id != self.owner_id or admin_id != chat_id:
+            raise ValidationError("Отчёт VPS доступен владельцу в личном чате.")
+        if tab not in TABS:
+            raise ValidationError("Неизвестный раздел безопасности.")
+        view, actions = report(read_snapshot(SNAPSHOT), tab, page)
+        if tab == "summary":
+            self.state.audit(admin_id, "security.inventory", "ok")
+        await self._show(chat_id, view, actions, message_id)
 
     async def _show_sessions(
         self, chat_id: int, admin_id: int, message_id: int | None = None
@@ -2193,6 +2212,11 @@ class BotApp:
                 )
         elif data == "ui:security":
             await self._show_security(chat_id, admin_id, message_id)
+        elif data.startswith("sec:"):
+            fields = data.split(":")
+            if len(fields) != 3 or not fields[2].isascii() or not fields[2].isdigit() or len(fields[2]) > 6:
+                raise ValidationError("Недопустимая страница безопасности.")
+            await self._show_security_inventory(chat_id, admin_id, fields[1], int(fields[2]), message_id)
         elif data == "ui:sessions":
             await self._show_sessions(chat_id, admin_id, message_id)
         elif data == "ui:ssh":
@@ -2413,6 +2437,9 @@ class BotApp:
         if command == "/status":
             await self._show_status(chat_id, admin_id)
             return
+        if command == "/security":
+            await self._show_security(chat_id, admin_id)
+            return
         if command == "/network":
             await self._show_network(chat_id, admin_id)
             return
@@ -2558,7 +2585,7 @@ class BotApp:
                 "ui:updates",
                 "ui:diagnostics",
             } or data.startswith(
-                ("logs:", "audit:", "events:", "ssh2fa:")
+                ("logs:", "audit:", "events:", "ssh2fa:", "sec:")
             ):
                 feedback = "Обновляю…"
             elif data.startswith(("confirm:", "ssha:", "sshd:", "ssht:", "sshtrc:")):
@@ -2767,6 +2794,11 @@ class BotApp:
             await self._notify_admins("Состояние восстановлено", resolved_body)
 
     async def _watchdog_check(self) -> None:
+        try:
+            await notify_new(self.api, self.owner_id, Path(self.config.state_db).with_name("security-alerts.json"))
+        except (OSError, TelegramAPIError) as error:
+            logging.getLogger(__name__).warning("Security alert could not be recorded: %s", type(error).__name__)
+
         try:
             status = await self.helper.call("host.status")
             helper_ok = isinstance(status, dict)

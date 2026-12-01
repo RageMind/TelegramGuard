@@ -1,0 +1,26 @@
+[Unit]
+Description=TelegramGuard VPS security inventory (%i)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/opt/telegram-guard/venv/bin/python -m telegram_guard.security_inventory %i
+TimeoutStartSec=50min
+Nice=10
+IOSchedulingClass=idle
+CPUQuota=65%
+MemoryMax=800M
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ReadWritePaths=/var/lib/telegram-guard-security
+

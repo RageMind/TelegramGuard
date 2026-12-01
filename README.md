@@ -23,12 +23,16 @@ The interface is organized like a small operating system rather than a command b
 
 - **System** — uptime, RAM, disk, load, sessions;
 - **Access** — managed SSH whitelist, TTL, grant/revoke/extend;
-- **Security** — whitelist health, SSH successes/failures, active sessions;
+- **Security** — owner-only VPS inventory, vulnerabilities by severity, updates, container and systemd state, TLS, IP access, security events and remediation history;
 - **Services** — allowlisted systemd units, status, logs, confirmed restart;
 - **Activity** — local administrative audit with pagination;
 - **Settings** — runtime configuration summary and self-test.
 
 Slash commands remain a fallback. Normal use starts from `/start` and the inline control panel.
+
+On Ubuntu, `/security` reads a snapshot from `/var/lib/telegram-guard-security/status.json`.
+The systemd units matching `telegram-guard-security*` in `packaging/systemd` refresh host and TLS status every 15 minutes and scan installed OS packages and running Docker images daily. The collector expects a verified Trivy binary at `/usr/local/bin/telegram-guard-trivy`.
+Create the snapshot directory as `root:telegram-guard` with mode `0750` before enabling both timers. The bot account can read the snapshots and has no access to the Docker socket. The first complete scan establishes a notification baseline for the Telegram owner.
 
 ## Security architecture
 
