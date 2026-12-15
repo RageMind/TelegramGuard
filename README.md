@@ -117,6 +117,10 @@ Re-running the installer is designed to preserve:
 - bootstrap entry;
 - managed service list.
 
+## Recovery and command center (0.7 candidate)
+
+See [Control OS 0.7](docs/CONTROL_OS_V07.md) for SSH repair, bounded command input, service startup and opt-in reboot with a cancel timer. The candidate must pass CI and disposable-host integration before deployment.
+
 ## Local configuration utility
 
 Managed service changes stay local to the VPS rather than being exposed as a privileged Telegram mutation.

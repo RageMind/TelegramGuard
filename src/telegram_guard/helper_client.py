@@ -16,6 +16,9 @@ class HelperClient:
         self.timeout = timeout
 
     async def call(self, action: str, args: dict[str, Any] | None = None) -> Any:
+        timeout = max(self.timeout, 25.0) if (
+            action.startswith("recovery.") or action in {"service.restart", "system.health"}
+        ) else self.timeout
         request_id = uuid.uuid4().hex
         payload = {
             "version": 1,
@@ -34,7 +37,7 @@ class HelperClient:
                     raise HelperError("request too large")
                 writer.write(wire)
                 await writer.drain()
-                line = await asyncio.wait_for(reader.readline(), timeout=self.timeout)
+                line = await asyncio.wait_for(reader.readline(), timeout=timeout)
             finally:
                 writer.close()
                 await writer.wait_closed()

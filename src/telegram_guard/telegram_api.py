@@ -172,6 +172,8 @@ class TelegramAPI:
         commands = [
             {"command": "start", "description": "Открыть Control Center"},
             {"command": "status", "description": "Ресурсы и состояние VPS"},
+            {"command": "recovery", "description": "Аварийный центр и перезагрузка"},
+            {"command": "commands", "description": "Командная панель"},
             {"command": "doctor", "description": "Диагностика сервера"},
             {"command": "network", "description": "Сеть и слушающие порты"},
             {"command": "security", "description": "Безопасность и SSH"},

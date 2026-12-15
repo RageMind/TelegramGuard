@@ -15,6 +15,7 @@ from typing import Any
 from telegram_guard import BRAND
 from telegram_guard.config import HelperConfig
 from telegram_guard.firewall import NftWhitelist
+from telegram_guard.recovery import RecoveryController
 from telegram_guard.security import parse_ip, validate_unit
 from telegram_guard.ssh_access import SshApprovalControl
 from telegram_guard.system_info import SystemController
@@ -26,6 +27,7 @@ class HelperServer:
     def __init__(self, config: HelperConfig) -> None:
         self.config = config
         self.system = SystemController(config)
+        self.recovery = RecoveryController(self.system)
         self.firewall = NftWhitelist(config)
         self.ssh_approval = SshApprovalControl()
         if config.firewall_mode == "nft":
@@ -114,6 +116,8 @@ class HelperServer:
         await writer.wait_closed()
 
     def dispatch(self, action: str, args: dict[str, Any]) -> Any:
+        if action.startswith("recovery.") or action == "service.start":
+            return self.recovery.dispatch(action, args)
         if action == "host.status":
             return self.system.host_status()
         if action == "host.sessions":
@@ -178,6 +182,9 @@ class HelperServer:
             return self.system.service_logs(unit, lines)
         if action == "service.restart":
             unit = validate_unit(str(args["unit"]))
+            if unit in {"ssh.service", "sshd.service"}:
+                self.system._assert_managed(unit)
+                return self.recovery.restart_ssh()
             return self.system.restart_service(unit)
         raise PermissionError("unknown helper action")
 

@@ -12,6 +12,7 @@ from typing import Any
 from telegram_guard import BRAND, PROJECT_URL, __version__
 from telegram_guard.config import BotConfig
 from telegram_guard.helper_client import HelperClient, HelperError
+from telegram_guard.recovery import command_plan
 from telegram_guard.security import (
     RateLimiter,
     ValidationError,
@@ -117,6 +118,10 @@ def _home_keyboard() -> dict[str, Any]:
         [
             button("Диагностика", "ui:diagnostics", style="primary"),
             button("Журнал", "ui:audit"),
+        ],
+        [
+            button("Аварийный центр", "ui:recovery", style="primary"),
+            button("Команды", "ui:commands"),
         ],
         [
             button("Настройки", "ui:settings"),
@@ -275,6 +280,11 @@ _ACTION_LABELS: dict[str, str] = {
     "service.status": "Сервис проверен",
     "service.logs": "Логи сервиса просмотрены",
     "service.restart": "Сервис перезапущен",
+    "service.start": "Запуск сервиса",
+    "recovery.ssh.restart": "Восстановление SSH",
+    "recovery.reboot": "Перезагрузка VPS",
+    "recovery.reboot.cancel": "Отмена перезагрузки",
+    "recovery.read": "Диагностика VPS",
     "settings.view": "Настройки открыты",
     "selftest": "Самопроверка выполнена",
     "confirmation": "Действие отменено",
@@ -500,6 +510,91 @@ class BotApp:
             view,
             _home_keyboard(),
             message_id,
+        )
+
+    async def _show_recovery(
+        self, chat_id: int, message_id: int | None = None
+    ) -> None:
+        rows = [
+            [button("Проверить SSH", "rec:ssh", style="primary"),
+             button("Восстановить SSH", "rec:restart")],
+            [button("RAM / swap", "rec:memory"), button("Диск", "rec:disk")],
+            [button("Процессы", "rec:processes"), button("Ошибки служб", "rec:failed")],
+            [button("SSH события", "rec:ssh_events"), button("Порты", "rec:ports")],
+            [button("Доступ и 2FA", "ui:access"), button("Команды", "ui:commands")],
+        ]
+        try:
+            status = await self.helper.call("recovery.status")
+            pending = bool(status.get("reboot_pending"))
+            enabled = bool(status.get("reboot_allowed"))
+            if pending:
+                rows.append([button("Отменить перезагрузку", "rec:cancel", style="success")])
+            elif enabled:
+                rows.append([button("Перезагрузить VPS", "rec:reboot", style="danger")])
+            approval = await self._approval_status()
+            firewall = await self.helper.call("firewall.health")
+            view = dashboard_screen(
+                "Аварийный центр", "Доступен без SSH",
+                [("Сервер", status["host"]), ("Load", status["load"]),
+                 ("RAM свободно", _human_bytes(status["memory_available"])),
+                 ("Диск свободно", _human_bytes(status["disk_free"])),
+                 ("2FA", "ON" if approval.get("enabled") else "OFF"),
+                 ("Брокер", "OK" if approval.get("broker_active") else "OFF"),
+                 ("Firewall", str(firewall.get("mode", "unknown"))),
+                 ("Reboot", "ожидает" if pending else "разрешён" if enabled else "выключен")],
+                note="Сначала проверьте SSH и ресурсы. Перезагрузка — крайняя мера.",
+                columns=2,
+            )
+        except HelperError:
+            view = dashboard_screen(
+                "Аварийный центр", "Helper недоступен",
+                [("Telegram", "работает"), ("Управление VPS", "недоступно")],
+                note="Откройте независимую VNC/KVM-консоль хостинга.",
+            )
+        rows.append([button("Обновить", "ui:recovery"), button("Главная", "ui:home")])
+        await self._show(chat_id, view, keyboard(*rows), message_id)
+
+    async def _show_commands(
+        self, chat_id: int, admin_id: int, message_id: int | None = None
+    ) -> None:
+        self.input_modes[admin_id] = "safe_command"
+        await self._show(
+            chat_id,
+            _screen("Командная панель",
+                    "Введите одну команду без <code>/</code> или выберите кнопку.\n\n"
+                    "<code>uptime</code> · <code>free -h</code> · <code>df -h</code>\n"
+                    "<code>ps</code> · <code>ss -lntu</code>\n"
+                    "<code>systemctl --failed</code>\n"
+                    "<code>systemctl status ssh</code>\n"
+                    "<code>systemctl restart ssh</code>\n"
+                    "<code>systemctl start имя.service</code>\n"
+                    "<code>reboot</code> (если разрешён локально)\n\n"
+                    "Работают только действия из каталога, не произвольный shell."),
+            keyboard(
+                [button("RAM", "rec:memory"), button("Диск", "rec:disk")],
+                [button("Процессы", "rec:processes"), button("SSH", "rec:ssh")],
+                [button("Сервисы", "ui:services"), button("Назад", "ui:recovery")],
+            ), message_id,
+        )
+
+    async def _run_safe_command(
+        self, chat_id: int, admin_id: int, value: str, message_id: int | None = None
+    ) -> None:
+        try:
+            action, args, confirmation = command_plan(value)
+        except ValueError as exc:
+            raise ValidationError(str(exc)) from exc
+        if confirmation:
+            await self._confirmed_request(
+                chat_id, admin_id, action, args, confirmation, message_id
+            )
+            return
+        result = await self.helper.call(action, args)
+        self.state.audit(admin_id, action, "ok", args)
+        await self._show(
+            chat_id, _screen("Результат", _code(result, 2200)),
+            keyboard([button("Ещё команда", "ui:commands"),
+                      button("Аварийный центр", "ui:recovery")]), message_id,
         )
 
     async def _show_status(
@@ -1304,7 +1399,8 @@ class BotApp:
         keyboard_markup = keyboard(
             [
                 button("Логи", f"logs:{token}", style="primary"),
-                button("Restart", f"restart:{token}", style="danger"),
+                button("Перезапуск", f"restart:{token}", style="danger"),
+                button("Запуск", f"start:{token}"),
             ],
             [
                 button("Назад", "ui:services"),
@@ -1766,7 +1862,20 @@ class BotApp:
         result = await self.helper.call(action, args)
         self.state.audit(admin_id, action, "confirmed", args)
 
-        if action == "firewall.allow":
+        if action == "recovery.reboot":
+            body = "Перезагрузка запланирована через 30 секунд. Сохраните работу."
+            keyboard = {"inline_keyboard": [
+                [button("Отменить перезагрузку", "rec:cancel", style="success")],
+                [button("Аварийный центр", "ui:recovery")],
+            ]}
+        elif action in {"recovery.ssh.restart", "service.start"}:
+            body = ("Запрос принят systemd. Это не подтверждение успешного запуска. "
+                    "Проверьте состояние через аварийный центр или список сервисов.")
+            keyboard = {"inline_keyboard": [
+                [button("Проверить SSH", "rec:ssh"), button("Сервисы", "ui:services")],
+                [button("Аварийный центр", "ui:recovery")],
+            ]}
+        elif action == "firewall.allow":
             body = (
                 "🟢 <b>Доступ выдан</b>\n"
                 f"IP: <code>{_safe(args['ip'])}</code>\n"
@@ -1860,10 +1969,10 @@ class BotApp:
             )
             keyboard = _access_keyboard()
         elif action == "service.restart":
-            body = (
-                "🟢 <b>Сервис перезапущен</b>\n"
-                f"<code>{_safe(args['unit'])}</code>"
-            )
+            label = ("Запрос принят systemd; проверьте состояние"
+                     if isinstance(result, dict) and result.get("queued")
+                     else "Сервис перезапущен")
+            body = f"<b>{label}</b>\n<code>{_safe(args['unit'])}</code>"
             keyboard = {
                 "inline_keyboard": [
                     [
@@ -2007,6 +2116,36 @@ class BotApp:
         elif data == "ui:home":
             self.wizard.pop(admin_id, None)
             await self._show_home(chat_id, message_id)
+        elif data == "ui:recovery":
+            await self._show_recovery(chat_id, message_id)
+        elif data == "ui:commands":
+            await self._show_commands(chat_id, admin_id, message_id)
+        elif data.startswith("rec:"):
+            op = data.split(":", 1)[1]
+            if op in {"restart", "reboot"}:
+                action = "recovery.ssh.restart" if op == "restart" else "recovery.reboot"
+                description = (
+                    "Проверить конфигурацию и перезапустить только SSH?"
+                    if op == "restart" else
+                    "Перезагрузить VPS через 30 секунд? Все приложения отключатся."
+                )
+                await self._confirmed_request(
+                    chat_id, admin_id, action, {}, description, message_id
+                )
+            elif op == "cancel":
+                result = await self.helper.call("recovery.reboot.cancel")
+                self.state.audit(admin_id, "recovery.reboot.cancel", "confirmed")
+                body = ("Таймер отменён." if result.get("cancelled")
+                        else "Активного таймера нет. Проверьте состояние сервера.")
+                await self._show(chat_id, _screen("Перезагрузка", body),
+                                 _back_keyboard("ui:recovery"), message_id)
+            elif op in {"ssh", "memory", "disk", "processes", "failed", "ssh_events", "ports"}:
+                result = await self.helper.call("recovery.read", {"name": op})
+                self.state.audit(admin_id, "recovery.read", "ok", {"name": op})
+                await self._show(chat_id, _screen("Диагностика", _code(result, 2200)),
+                                 _back_keyboard("ui:recovery"), message_id)
+            else:
+                raise ValidationError("Неизвестное действие")
         elif data == "ui:status":
             await self._show_status(chat_id, admin_id, message_id)
         elif data == "ui:network":
@@ -2236,6 +2375,12 @@ class BotApp:
             await self._show_service_logs(
                 chat_id, admin_id, unit, message_id
             )
+        elif data.startswith("start:"):
+            unit = await self._resolve_service_ref(data.split(":", 1)[1])
+            await self._confirmed_request(
+                chat_id, admin_id, "service.start", {"unit": unit},
+                f"Запустить {unit}?", message_id,
+            )
         elif data.startswith("restart:"):
             unit = await self._resolve_service_ref(data.split(":", 1)[1])
             await self._confirmed_request(
@@ -2264,6 +2409,16 @@ class BotApp:
             return False
 
         try:
+            if mode == "safe_command":
+                self.input_modes.pop(admin_id, None)
+                try:
+                    await self._run_safe_command(chat_id, admin_id, text)
+                except HelperError as exc:
+                    await self._show(
+                        chat_id, _screen("Не выполнено", _safe(exc)),
+                        _back_keyboard("ui:commands"),
+                    )
+                return True
             if mode == "allow_ip":
                 parts = text.split()
                 if len(parts) != 1:
@@ -2324,6 +2479,15 @@ class BotApp:
 
         if command in {"/start", "/help", "/dashboard", "/menu", "/panel"}:
             await self._show_home(chat_id)
+            return
+        if command == "/recovery":
+            await self._show_recovery(chat_id)
+            return
+        if command in {"/commands", "/cmd"}:
+            if args:
+                await self._run_safe_command(chat_id, admin_id, " ".join(args))
+            else:
+                await self._show_commands(chat_id, admin_id)
             return
         if command == "/status":
             await self._show_status(chat_id, admin_id)
@@ -2453,7 +2617,7 @@ class BotApp:
                 if isinstance(message, dict)
                 else 0
             )
-            if chat_type != "private" or not chat_id or not message_id:
+            if chat_type != "private" or chat_id != user_id or not message_id:
                 await self.api.answer_callback(callback_id, "Только личный чат")
                 return
 
@@ -2499,7 +2663,7 @@ class BotApp:
 
         if chat_type != "private":
             return
-        if not self._is_admin(user_id) or not chat_id:
+        if not self._is_admin(user_id) or chat_id != user_id:
             return
         if not self.rate.allow(user_id):
             await self.api.send_message(
