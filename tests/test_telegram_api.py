@@ -39,6 +39,8 @@ async def test_configure_profile_sets_clean_native_bot_shell(
     assert [item["command"] for item in commands] == [
         "start",
         "status",
+        "recovery",
+        "commands",
         "doctor",
         "network",
         "security",
